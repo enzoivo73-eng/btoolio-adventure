@@ -1,0 +1,37 @@
+name: Build btoolio adventure APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack project
+        run: unzip -q -o btoolio-adventure.zip -d project
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Fetch Mario model data from the public decomp repo
+        working-directory: project/app/src/main/cpp/libsm64
+        run: python3 import-mario-geo.py
+      - name: Install NDK and CMake
+        run: |
+          SDKM=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
+          yes | $SDKM --licenses > /dev/null || true
+          $SDKM "ndk;26.1.10909125" "cmake;3.22.1" "platforms;android-34" "build-tools;34.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build APK
+        working-directory: project
+        run: gradle --no-daemon assembleRelease
+      - name: Collect APK
+        run: |
+          mkdir -p out
+          cp project/app/build/outputs/apk/release/app-release.apk out/btoolio-adventure.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: btoolio-adventure-apk
+          path: out/btoolio-adventure.apk
