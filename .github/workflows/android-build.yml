@@ -1,6 +1,6 @@
 name: Build Btoolio Adventure APK
 
-on:
+'on':
 workflow_dispatch:
 push:
 paths:
