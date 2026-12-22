@@ -1,0 +1,71 @@
+name: Build APK from zip
+
+# Upload a project .zip to the ROOT of the repo (Add file -> Upload files) and this builds it.
+# It uses the most recently uploaded .zip in the repo root.
+on:
+  push:
+    paths:
+      - '*.zip'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Unzip the newest project zip
+        run: |
+          best=""; bestt=0
+          for z in *.zip; do
+            [ -f "$z" ] || continue
+            t=$(git log -1 --format=%ct -- "$z")
+            if [ "${t:-0}" -ge "$bestt" ]; then best="$z"; bestt="${t:-0}"; fi
+          done
+          if [ -z "$best" ]; then echo "No .zip found in the repo root"; exit 1; fi
+          echo "Building from: $best"
+          mkdir -p /tmp/proj
+          unzip -q "$best" -d /tmp/proj
+          src=$(find /tmp/proj -type d -name btoolio_src -not -path '*/btoolio_src/*' | head -1)
+          if [ -z "$src" ]; then echo "No btoolio_src folder inside $best"; exit 1; fi
+          echo "PROJ=$(dirname "$src")" >> "$GITHUB_ENV"
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install NDK and CMake
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "ndk;26.1.10909125" "cmake;3.22.1" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Fetch Mario model data
+        working-directory: ${{ env.PROJ }}/btoolio_src/app/src/main/cpp/libsm64
+        run: python3 import-mario-geo.py
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build APK
+        working-directory: ${{ env.PROJ }}/btoolio_src
+        run: gradle --no-daemon assembleRelease
+
+      - name: Collect APK
+        run: |
+          mkdir -p out
+          cp "$PROJ/btoolio_src/app/build/outputs/apk/release/app-release.apk" out/btoolio-adventure.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: btoolio-adventure-apk
+          path: out/btoolio-adventure.apk
