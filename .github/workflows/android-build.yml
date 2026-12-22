@@ -1,0 +1,101 @@
+name: Build Btoolio Adventure APK
+
+'on':
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Find project folder or extract ZIP
+        shell: bash
+        run: |
+          if [ -d "btoolio_src" ]; then
+            src="$PWD/btoolio_src"
+          else
+            best=""
+            bestt=0
+
+            for z in *.zip; do
+              [ -f "$z" ] || continue
+              t=$(git log -1 --format=%ct -- "$z")
+              if [ "${t:-0}" -ge "$bestt" ]; then
+                best="$z"
+                bestt="${t:-0}"
+              fi
+            done
+
+            if [ -z "$best" ]; then
+              echo "No btoolio_src folder or ZIP found!"
+              exit 1
+            fi
+
+            mkdir -p /tmp/project
+            unzip -q "$best" -d /tmp/project
+
+            src=$(find /tmp/project -type d -name btoolio_src | head -1)
+
+            if [ -z "$src" ]; then
+              echo "No btoolio_src folder found inside ZIP!"
+              exit 1
+            fi
+          fi
+
+          if [ ! -f "$src/app/src/main/cpp/libsm64/import-mario-geo.py" ]; then
+            echo "libsm64 files are missing!"
+            exit 1
+          fi
+
+          echo "SRC=$src" >> "$GITHUB_ENV"
+          echo "Found project: $src"
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Accept Android licenses
+        run: yes | sdkmanager --licenses || true
+
+      - name: Install Android build tools
+        run: |
+          sdkmanager \
+            "ndk;26.1.10909125" \
+            "cmake;3.22.1" \
+            "platforms;android-34" \
+            "build-tools;34.0.0"
+
+      - name: Fetch Mario model data
+        working-directory: ${{ env.SRC }}/app/src/main/cpp/libsm64
+        run: python3 import-mario-geo.py
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build APK
+        working-directory: ${{ env.SRC }}
+        run: gradle --no-daemon assembleRelease
+
+      - name: Collect APK
+        run: |
+          mkdir -p out
+          cp "$SRC/app/build/outputs/apk/release/app-release.apk" out/btoolio-adventure.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: btoolio-adventure-apk
+          path: out/btoolio-adventure.apk
